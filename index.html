@@ -1,0 +1,395 @@
+# finale
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Wrist Alert — Tourist Safety Dashboard</title>
+
+  <!-- Leaflet for map (CDN) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-sA+q7x1Fv3+gqk2b1rQvXFpWv2MZKp8s2+qJH2y0f6A=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-o9N1j7rTjX0bq2kN6gq2xQfA9i0b1hQd3W3CkqNwHAw=" crossorigin=""></script>
+
+  <!-- Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+
+  <style>
+    :root{
+      --bg:#fff7fb;
+      --card:#fff;
+      --accent:#ff9fbf;
+      --accent-2:#ffd7e6;
+      --muted:#6b6b6b;
+      --danger:#e24b6b;
+      --success:#31a24c;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    html,body,#app{height:100%;margin:0;background:linear-gradient(180deg,var(--bg),#fff);}
+    .wrap{display:grid;grid-template-columns:320px 1fr 360px;gap:18px;padding:18px;height:100%;}
+    @media (max-width:1100px){ .wrap{grid-template-columns:1fr; grid-auto-rows: min-content;} .right{order:3} .left{order:1} .center{order:2} }
+
+    /* Left column (devices & controls) */
+    .left{background:var(--card);border-radius:14px;padding:14px;box-shadow:0 6px 18px rgba(0,0,0,0.06);overflow:auto}
+    .brand{display:flex;align-items:center;gap:10px}
+    .logo{width:48px;height:48px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent-2));display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;font-size:20px}
+    h1{margin:0;font-size:18px}
+    p.small{margin:6px 0 12px;color:var(--muted);font-size:13px}
+
+    .device-list{display:flex;flex-direction:column;gap:10px}
+    .device{display:flex;align-items:center;gap:12px;padding:10px;border-radius:10px;border:1px solid rgba(0,0,0,0.04)}
+    .device .dot{width:12px;height:12px;border-radius:50%}
+    .device .meta{flex:1}
+    .device .meta b{display:block}
+    .device .meta small{color:var(--muted)}
+    .btn{padding:8px 12px;border-radius:8px;border:none;background:var(--accent);color:#fff;cursor:pointer}
+    .btn.secondary{background:#fff;border:1px solid rgba(0,0,0,0.06);color:#333}
+    .toolbar{display:flex;gap:8px;margin:12px 0 8px}
+
+    /* Center (map + alerts) */
+    .center{background:var(--card);border-radius:14px;padding:10px;box-shadow:0 6px 18px rgba(0,0,0,0.06);display:flex;flex-direction:column;overflow:hidden}
+    #map{height:58vh;border-radius:10px}
+    .alerts{margin-top:10px;display:flex;flex-direction:column;gap:8px;max-height:26vh;overflow:auto}
+    .alert{padding:10px;border-radius:10px;border:1px solid rgba(0,0,0,0.05);display:flex;justify-content:space-between;align-items:center}
+    .alert.critical{border-left:4px solid var(--danger);background:#fff6f7}
+    .alert .actions{display:flex;gap:8px}
+
+    /* Right column (alert details & logs) */
+    .right{background:var(--card);border-radius:14px;padding:14px;box-shadow:0 6px 18px rgba(0,0,0,0.06);overflow:auto}
+    .section{margin-bottom:12px}
+    .section h3{margin:0 0 8px 0}
+    .log{font-family:monospace;background:#fafafa;padding:8px;border-radius:8px;border:1px solid rgba(0,0,0,0.03);max-height:36vh;overflow:auto}
+
+    footer{font-size:12px;color:var(--muted);text-align:center;margin-top:8px}
+    .small-note{font-size:12px;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div id="app" class="wrap" role="application" aria-label="Wrist Alert Dashboard">
+
+    <!-- LEFT: devices & quick actions -->
+    <aside class="left" id="left">
+      <div class="brand">
+        <div class="logo">WA</div>
+        <div>
+          <h1>Wrist Alert Dashboard</h1>
+          <p class="small">Monitoring wrist devices for tourists — live alerts & responder actions.</p>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <button class="btn" id="simulateBtn"><i class="fa fa-bell"></i> Simulate Alert</button>
+        <button class="btn secondary" id="refreshBtn"><i class="fa fa-sync-alt"></i> Refresh</button>
+      </div>
+
+      <div class="section">
+        <h3>Connected Devices</h3>
+        <div id="deviceList" class="device-list" aria-live="polite"></div>
+      </div>
+
+      <div class="section">
+        <h3>Quick Filters</h3>
+        <div style="display:flex;gap:8px">
+          <button class="btn secondary" onclick="filterDevices('all')">All</button>
+          <button class="btn secondary" onclick="filterDevices('ok')">OK</button>
+          <button class="btn secondary" onclick="filterDevices('alert')">Alert</button>
+        </div>
+      </div>
+
+      <div class="section small-note">
+        <b>Privacy & Consent</b>
+        <p class="small">Only handle personal data per local laws. Ensure tourist consent for sharing location or triggering calls.</p>
+      </div>
+    </aside>
+
+    <!-- CENTER: map + stream of alerts -->
+    <main class="center">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h2 style="font-size:16px;margin:6px 0">Live Map</h2>
+        <div style="color:var(--muted);font-size:13px">Status: <span id="connStatus">Disconnected</span></div>
+      </div>
+      <div id="map" role="region" aria-label="Map showing device locations"></div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px">
+        <h3 style="margin:0;font-size:15px">Alerts</h3>
+        <div class="small-note">Newest at top</div>
+      </div>
+
+      <div id="alerts" class="alerts" aria-live="polite"></div>
+    </main>
+
+    <!-- RIGHT: alert details, logs, actions -->
+    <aside class="right">
+      <div class="section">
+        <h3>Selected Alert</h3>
+        <div id="alertDetails" style="min-height:120px;color:var(--muted)">
+          <em>No alert selected. Click an alert to view details.</em>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>Actions</h3>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <button class="btn" id="notifyPassers"><i class="fa fa-users"></i> Notify Nearby Passersby</button>
+          <button class="btn" id="sendContacts"><i class="fa fa-envelope"></i> Send SMS / Push to Contacts</button>
+          <button class="btn" id="callEmergency" style="background:var(--danger)"><i class="fa fa-phone"></i> Call Emergency (on behalf)</button>
+        </div>
+        <p class="small-note" style="margin-top:8px">Actions call backend endpoints — implement server-side integration with Twilio / Push / VoIP / local emergency services.</p>
+      </div>
+
+      <div class="section">
+        <h3>Activity Log</h3>
+        <div id="log" class="log" aria-live="polite"></div>
+      </div>
+
+      <footer>© Wrist Alert • Dashboard v1 • For demo / integration</footer>
+    </aside>
+  </div>
+
+  <script>
+    /************************************************************************
+     * Demo dashboard JS
+     * - Replace simulation code with real WebSocket / API integration.
+     * - Server endpoints used (examples)
+     *    POST /api/notify-passers     { alertId }      -> notify devices within geofence
+     *    POST /api/send-contacts     { alertId }      -> send SMS/push to emergency contacts
+     *    POST /api/call-emergency    { alertId }      -> place call via telephony API
+     *    GET  /api/devices           -> list devices
+     *    WS   /ws/alerts             -> real-time alerts stream
+     ************************************************************************/
+
+    // Mock device data (in real system, fetch from /api/devices)
+    let devices = [
+      { id: 'D-001', name: 'Wrist - Alice', lat: 26.9124, lon: 75.7873, battery: 78, status: 'ok' },
+      { id: 'D-002', name: 'Wrist - Bob',   lat: 26.9150, lon: 75.7950, battery: 45, status: 'ok' },
+      { id: 'D-003', name: 'Wrist - Mei',   lat: 26.9200, lon: 75.8000, battery: 12, status: 'ok' },
+    ];
+
+    // Keep track of alerts
+    let alerts = []; // newest first
+    let selectedAlert = null;
+
+    // Map and markers
+    let map = L.map('map', { zoomControl: true }).setView([26.915, 75.79], 13);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+    let deviceMarkers = {};
+
+    function initMarkers(){
+      devices.forEach(d => {
+        const marker = L.marker([d.lat,d.lon]).addTo(map)
+          .bindPopup(`<b>${d.name}</b><br/>Battery: ${d.battery}%`);
+        deviceMarkers[d.id] = marker;
+      });
+    }
+
+    function renderDeviceList(filter='all'){
+      const el = document.getElementById('deviceList');
+      el.innerHTML = '';
+      const filtered = devices.filter(d => filter==='all' ? true : (filter==='alert' ? d.status==='alert' : d.status==='ok'));
+      filtered.forEach(d=>{
+        const div = document.createElement('div');
+        div.className='device';
+        div.innerHTML = `
+          <div class="dot" style="background:${d.status==='alert'? 'var(--danger)' : (d.battery<20? '#ffb199' : 'var(--accent)') }"></div>
+          <div class="meta"><b>${d.name}</b><small>ID: ${d.id} • Battery: ${d.battery}%</small></div>
+          <div>
+            <button class="btn secondary" onclick="centerOnDevice('${d.id}')">View</button>
+          </div>
+        `;
+        el.appendChild(div);
+      });
+    }
+
+    function centerOnDevice(id){
+      const d = devices.find(x=>x.id===id);
+      if(!d) return;
+      map.setView([d.lat,d.lon],15);
+      deviceMarkers[id].openPopup();
+    }
+
+    function addAlert(alert){
+      // alert = { id, deviceId, level:'critical'|'warning', message, ts, lat, lon, meta }
+      alerts.unshift(alert);
+      renderAlerts();
+      logEvent(`New alert: ${alert.id} (${alert.level}) from ${alert.deviceId}`);
+      // add marker to map
+      const m = L.circle([alert.lat,alert.lon], { radius: 60, color: alert.level==='critical' ? '#e24b6b' : '#ffb86b' }).addTo(map);
+      alert._mapMarker = m;
+    }
+
+    function renderAlerts(){
+      const el = document.getElementById('alerts');
+      el.innerHTML = '';
+      alerts.forEach(a=>{
+        const div = document.createElement('div');
+        div.className='alert' + (a.level==='critical' ? ' critical' : '');
+        div.innerHTML = `
+          <div>
+            <b>${a.message}</b><div style="font-size:12px;color:var(--muted)">Device: ${a.deviceId} • ${new Date(a.ts).toLocaleString()}</div>
+          </div>
+          <div class="actions">
+            <button class="btn secondary" onclick="selectAlert('${a.id}')">Details</button>
+            <button class="btn" onclick="ackAlert('${a.id}')">Acknowledge</button>
+          </div>
+        `;
+        el.appendChild(div);
+      });
+    }
+
+    function selectAlert(id){
+      selectedAlert = alerts.find(a=>a.id===id);
+      const d = selectedAlert;
+      const el = document.getElementById('alertDetails');
+      if(!d){ el.innerHTML = '<em>No alert selected</em>'; return;}
+      el.innerHTML = `
+        <b style="color:${d.level==='critical'? 'var(--danger)':'#333'}">${d.message}</b>
+        <div style="margin-top:8px">
+          <div><strong>Device:</strong> ${d.deviceId}</div>
+          <div><strong>When:</strong> ${new Date(d.ts).toLocaleString()}</div>
+          <div><strong>Location:</strong> ${d.lat.toFixed(5)}, ${d.lon.toFixed(5)}</div>
+          <div style="margin-top:8px">${d.meta ? JSON.stringify(d.meta) : ''}</div>
+        </div>
+      `;
+      // center map
+      map.setView([d.lat,d.lon],15);
+      if(d._mapMarker) d._mapMarker.openPopup?.();
+    }
+
+    function ackAlert(id){
+      // In real system send ack to backend
+      logEvent(`Alert ${id} acknowledged by operator`);
+      alerts = alerts.filter(a=>a.id!==id);
+      renderAlerts();
+      document.getElementById('alertDetails').innerHTML = '<em>No alert selected.</em>';
+    }
+
+    function logEvent(msg){
+      const log = document.getElementById('log');
+      const ts = new Date().toLocaleString();
+      log.innerHTML = `[${ts}] ${msg}\n` + log.innerHTML;
+    }
+
+    // -------------------------
+    // Actions (call backend)
+    // -------------------------
+    async function notifyPassers(){
+      if(!selectedAlert){ alert('Select an alert first'); return; }
+      logEvent(`Requesting notify-passers for ${selectedAlert.id}...`);
+      try {
+        // Example POST - implement on your server to send push to devices in geofence
+        const res = await fakeApiPost('/api/notify-passers', { alertId: selectedAlert.id });
+        logEvent(`notify-passers result: ${res.message}`);
+        alert(res.message);
+      } catch(e){
+        logEvent('notify-passers failed: ' + e);
+        alert('Failed to notify passersby (see console).');
+      }
+    }
+
+    async function sendContacts(){
+      if(!selectedAlert){ alert('Select an alert first'); return; }
+      logEvent(`Requesting send-contacts for ${selectedAlert.id}...`);
+      try {
+        // Example POST - server sends SMS/push using Twilio or push service
+        const res = await fakeApiPost('/api/send-contacts', { alertId: selectedAlert.id });
+        logEvent(`send-contacts result: ${res.message}`);
+        alert(res.message);
+      } catch(e){
+        logEvent('send-contacts failed: ' + e);
+        alert('Failed to send to contacts.');
+      }
+    }
+
+    async function callEmergency(){
+      if(!selectedAlert){ alert('Select an alert first'); return; }
+      if(!confirm('Place an emergency call on behalf of tourist? Ensure authorization and legal compliance.')) return;
+      logEvent(`Requesting call-emergency for ${selectedAlert.id}...`);
+      try {
+        // Example POST - server must implement telephony call (Twilio, SignalWire, or local telephony)
+        const res = await fakeApiPost('/api/call-emergency', { alertId: selectedAlert.id });
+        logEvent(`call-emergency result: ${res.message}`);
+        alert(res.message);
+      } catch(e){
+        logEvent('call-emergency failed: ' + e);
+        alert('Failed to place call.');
+      }
+    }
+
+    // Attach action buttons
+    document.getElementById('notifyPassers').addEventListener('click', notifyPassers);
+    document.getElementById('sendContacts').addEventListener('click', sendContacts);
+    document.getElementById('callEmergency').addEventListener('click', callEmergency);
+
+    // -------------------------
+    // Simulation helpers
+    // -------------------------
+    document.getElementById('simulateBtn').addEventListener('click', ()=>{
+      const dev = devices[Math.floor(Math.random()*devices.length)];
+      const id = 'A-' + Math.random().toString(36).slice(2,8).toUpperCase();
+      const levels = ['warning','critical'];
+      const level = levels[Math.floor(Math.random()*levels.length)];
+      const message = level==='critical' ? 'Severe shake detected — possible landslide/flood' : 'Fall detected — user unresponsive';
+      const alert = {
+        id, deviceId: dev.id, level, message, ts: Date.now(), lat: dev.lat + (Math.random()-0.5)/100, lon: dev.lon + (Math.random()-0.5)/100,
+        meta: { battery: dev.battery, gpsAccuracy: 6 }
+      };
+      addAlert(alert);
+      // mark device status
+      dev.status = 'alert';
+      renderDeviceList();
+    });
+
+    document.getElementById('refreshBtn').addEventListener('click', ()=>{
+      // In real system: re-fetch devices from /api/devices
+      renderDeviceList();
+      logEvent('Device list refreshed');
+    });
+
+    // Fake API POST wrapper (simulate latency + success)
+    async function fakeApiPost(path, body){
+      console.log('POST', path, body);
+      // Replace with actual fetch: return fetch(path, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
+      return new Promise((resolve)=> setTimeout(()=>resolve({ ok:true, message: `Simulated ${path} success` }), 900));
+    }
+
+    function filterDevices(mode){
+      renderDeviceList(mode);
+    }
+
+    // -------------------------
+    // Simulate real-time WebSocket (demo)
+    // -------------------------
+    function simulateRealtime(){
+      document.getElementById('connStatus').textContent = 'Simulated';
+      setInterval(()=>{
+        // occasionally generate micro-updates like battery drain
+        devices.forEach(d=> d.battery = Math.max(3, d.battery - Math.random()*0.2));
+        renderDeviceList();
+      }, 5000);
+    }
+
+    // -------------------------
+    // Init
+    // -------------------------
+    initMarkers();
+    renderDeviceList();
+    renderAlerts();
+    simulateRealtime();
+
+    // If you want real-time from server:
+    // const ws = new WebSocket('wss://yourserver.example/ws/alerts');
+    // ws.onopen = ()=> document.getElementById('connStatus').textContent = 'Connected';
+    // ws.onmessage = (ev) => { const alert = JSON.parse(ev.data); addAlert(alert); };
+    // ws.onclose = ()=> document.getElementById('connStatus').textContent = 'Disconnected';
+
+    // Example: fetch device list from server
+    // async function fetchDevices() {
+    //   const r = await fetch('/api/devices'); const list = await r.json(); devices = list; initMarkers(); renderDeviceList();
+    // }
+  </script>
+</body>
+</html>
